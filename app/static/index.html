@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AirWatch — Sensor Readings &amp; Threshold Alerts</title>
+  <meta name="description" content="Continuous environmental sensor ingestion with live rolling averages, threshold alerts, and CSV export.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d5a4c'/%3E%3Cpath d='M5 19h5l3.5-8 4.5 11 3-5H27' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <h1 class="site-title">AirWatch</h1>
+        <p class="site-subtitle">Sensor readings, rolling averages &amp; alerts</p>
+      </div>
+
+      <div class="header-controls" role="region" aria-label="Stream controls">
+        <div class="control-group">
+          <label for="station-select">Station</label>
+          <select id="station-select" name="station"></select>
+        </div>
+
+        <div class="control-group">
+          <label for="window-select">Rolling window</label>
+          <select id="window-select" name="window">
+            <option value="30">30 sec</option>
+            <option value="60" selected>1 min</option>
+            <option value="300">5 min</option>
+            <option value="900">15 min</option>
+            <option value="3600">1 hour</option>
+          </select>
+        </div>
+
+        <div class="live-control">
+          <span id="connection-status" class="conn-status" aria-live="polite">
+            <span class="conn-dot" aria-hidden="true"></span>
+            <span id="connection-text">Connecting</span>
+          </span>
+          <button id="toggle-live-btn" type="button" class="btn btn-secondary">
+            Pause live
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <div id="alert-banner" class="alert-banner" role="alert" hidden>
+      <div class="alert-banner-text">
+        <strong id="alert-banner-title">Active alert</strong>
+        <span id="alert-banner-detail"></span>
+      </div>
+      <div class="alert-banner-actions">
+        <button id="alert-banner-ack" type="button" class="btn btn-sm btn-secondary">Acknowledge</button>
+        <a href="#alerts-heading" class="btn btn-sm btn-link">View all</a>
+      </div>
+    </div>
+
+    <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <section aria-labelledby="summary-heading" class="section">
+      <div class="section-head">
+        <h2 id="summary-heading">Current metrics</h2>
+        <p id="last-updated-text" class="meta-note">Waiting for readings</p>
+      </div>
+      <div id="metrics-grid" class="metrics-grid" role="group" aria-label="Select a metric to inspect">
+        <!-- Populated by app.js -->
+      </div>
+    </section>
+
+    <section aria-labelledby="chart-heading" class="panel chart-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="chart-heading">Temperature trend</h2>
+          <p id="chart-subtitle" class="meta-note">Raw readings vs. 1 min rolling average</p>
+        </div>
+        <div class="control-group inline-group">
+          <label for="range-select">Chart range</label>
+          <select id="range-select" name="range">
+            <option value="120">Last 2 min</option>
+            <option value="300" selected>Last 5 min</option>
+            <option value="900">Last 15 min</option>
+            <option value="3600">Last 1 hour</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="chart-legend" aria-hidden="true">
+        <span class="legend-item"><span class="legend-swatch swatch-avg"></span>Rolling average</span>
+        <span class="legend-item"><span class="legend-swatch swatch-raw"></span>Raw reading</span>
+        <span class="legend-item"><span class="legend-swatch swatch-warn"></span>Warning limit</span>
+        <span class="legend-item"><span class="legend-swatch swatch-crit"></span>Critical limit</span>
+      </div>
+
+      <div id="chart-readout" class="chart-readout" aria-live="polite">
+        Move over or focus the chart to inspect a specific reading.
+      </div>
+
+      <div class="chart-wrap">
+        <svg id="trend-chart" class="trend-chart" viewBox="0 0 820 280" role="img" aria-labelledby="chart-aria-title chart-aria-desc" tabindex="0">
+          <title id="chart-aria-title">Sensor trend chart</title>
+          <desc id="chart-aria-desc">Time-series plot comparing raw readings and rolling averages against configured thresholds.</desc>
+        </svg>
+        <p id="chart-empty" class="empty-state" hidden>No readings in this time range yet.</p>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section aria-labelledby="alerts-heading" class="panel">
+        <div class="panel-head">
+          <h2 id="alerts-heading">Alerts</h2>
+          <div class="segmented" role="group" aria-label="Filter alerts by status">
+            <button type="button" class="seg-btn active" data-alert-filter="active" aria-pressed="true">Active</button>
+            <button type="button" class="seg-btn" data-alert-filter="resolved" aria-pressed="false">Resolved</button>
+            <button type="button" class="seg-btn" data-alert-filter="all" aria-pressed="false">All</button>
+          </div>
+        </div>
+        <div id="alerts-list" class="alerts-list">
+          <p class="empty-state">No active alerts.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="tools-heading" class="panel">
+        <div class="panel-head">
+          <h2 id="tools-heading">Thresholds &amp; test input</h2>
+          <div class="segmented" role="tablist" aria-label="Configuration panels">
+            <button id="tab-thresholds" type="button" class="seg-btn active" role="tab" aria-selected="true" aria-controls="panel-thresholds">Thresholds</button>
+            <button id="tab-ingest" type="button" class="seg-btn" role="tab" aria-selected="false" aria-controls="panel-ingest">Send reading</button>
+          </div>
+        </div>
+
+        <div id="panel-thresholds" role="tabpanel" aria-labelledby="tab-thresholds">
+          <form id="threshold-form" class="form-grid" novalidate>
+            <div class="field full">
+              <label for="thresh-metric">Metric rule</label>
+              <select id="thresh-metric" name="metric"></select>
+            </div>
+
+            <div class="field">
+              <label for="thresh-warn-high">Warning high</label>
+              <input id="thresh-warn-high" name="warn_high" type="number" step="any" placeholder="None">
+            </div>
+
+            <div class="field">
+              <label for="thresh-crit-high">Critical high</label>
+              <input id="thresh-crit-high" name="crit_high" type="number" step="any" placeholder="None">
+            </div>
+
+            <div class="field">
+              <label for="thresh-warn-low">Warning low</label>
+              <input id="thresh-warn-low" name="warn_low" type="number" step="any" placeholder="None">
+            </div>
+
+            <div class="field">
+              <label for="thresh-crit-low">Critical low</label>
+              <input id="thresh-crit-low" name="crit_low" type="number" step="any" placeholder="None">
+            </div>
+
+            <div class="field">
+              <label for="thresh-mode">Evaluate on</label>
+              <select id="thresh-mode" name="eval_mode">
+                <option value="rolling_avg">Rolling average</option>
+                <option value="raw">Raw reading</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="thresh-window">Rule window</label>
+              <select id="thresh-window" name="window_seconds">
+                <option value="30">30 sec</option>
+                <option value="60">1 min</option>
+                <option value="300">5 min</option>
+                <option value="900">15 min</option>
+                <option value="3600">1 hour</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="thresh-hysteresis">Clear margin (hysteresis)</label>
+              <input id="thresh-hysteresis" name="hysteresis" type="number" step="any" min="0">
+            </div>
+
+            <div class="field checkbox-field">
+              <label class="checkbox-label" for="thresh-enabled">
+                <input id="thresh-enabled" name="enabled" type="checkbox" checked>
+                Rule enabled
+              </label>
+            </div>
+
+            <div class="field full form-actions">
+              <button type="submit" class="btn btn-primary">Save rule</button>
+              <p id="threshold-feedback" class="form-feedback" role="status" aria-live="polite"></p>
+            </div>
+          </form>
+        </div>
+
+        <div id="panel-ingest" role="tabpanel" aria-labelledby="tab-ingest" hidden>
+          <form id="ingest-form" class="form-grid" novalidate>
+            <div class="field">
+              <label for="ingest-station">Station</label>
+              <select id="ingest-station" name="station_id"></select>
+            </div>
+
+            <div class="field">
+              <label for="ingest-metric">Metric</label>
+              <select id="ingest-metric" name="metric"></select>
+            </div>
+
+            <div class="field full">
+              <label for="ingest-value">Value <span id="ingest-unit" class="muted"></span></label>
+              <input id="ingest-value" name="value" type="number" step="any" required placeholder="Enter a measurement">
+            </div>
+
+            <div class="field full form-actions">
+              <button type="submit" class="btn btn-primary">Submit reading</button>
+              <button id="fill-spike-btn" type="button" class="btn btn-secondary">Fill test spike</button>
+            </div>
+            <p id="ingest-feedback" class="form-feedback full" role="status" aria-live="polite"></p>
+          </form>
+          <p class="helper-note">
+            External sensors can POST JSON to <code>/api/readings</code> with
+            <code>{"station_id", "metric", "value"}</code>.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <section aria-labelledby="table-heading" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="table-heading">Recent readings</h2>
+          <p class="meta-note">Latest incoming values for the selected station</p>
+        </div>
+        <div class="table-actions">
+          <div class="control-group inline-group">
+            <label for="table-metric-filter">Filter</label>
+            <select id="table-metric-filter" name="table-metric">
+              <option value="">All metrics</option>
+            </select>
+          </div>
+          <a id="export-csv-link" class="btn btn-secondary" href="/api/readings/export?station_id=lab-north">
+            Export CSV
+          </a>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <caption class="sr-only">Recent sensor readings table</caption>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Station</th>
+              <th scope="col">Metric</th>
+              <th scope="col" class="num">Value</th>
+              <th scope="col">Unit</th>
+            </tr>
+          </thead>
+          <tbody id="readings-tbody">
+            <tr>
+              <td colspan="5" class="empty-cell">Loading readings…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p id="sim-status-text" class="footer-note">Simulator: checking…</p>
+      <div class="footer-actions">
+        <button id="toggle-sim-btn" type="button" class="btn btn-sm btn-secondary">Pause simulator</button>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <span class="footer-note">API: <code>POST /api/readings</code></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

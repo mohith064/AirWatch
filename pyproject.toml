@@ -1,0 +1,9 @@
+[project]
+name = "airwatch"
+version = "0.1.0"
+description = "Continuous sensor ingestion with rolling averages, threshold alerts, and live streaming."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
